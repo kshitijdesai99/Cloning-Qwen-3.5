@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 import torch
-from transformers import AutoConfig, AutoModel, AutoProcessor
+from transformers import AutoConfig, AutoModelForCausalLM, AutoProcessor
 
 
 DEFAULT_MODEL_ID = "Qwen/Qwen3.5-2B"
@@ -82,7 +82,7 @@ def main() -> None:
     except ImportError as exc:
         processor_error = exc
 
-    model = AutoModel.from_pretrained(
+    model = AutoModelForCausalLM.from_pretrained(
         args.model_id,
         cache_dir=args.cache_dir,
         dtype=dtype,
@@ -91,6 +91,16 @@ def main() -> None:
     )
     model.to(device)
     model.eval()
+
+    if processor is not None:
+        text = "Hello, how are you?"
+        inputs = processor(text=text, return_tensors="pt").to(device)
+        inputs.pop("mm_token_type_ids", None)
+        with torch.no_grad():
+            outputs = model.generate(**inputs, max_new_tokens=50)
+        response = processor.decode(outputs[0], skip_special_tokens=True)
+        print(f"Input: {text}")
+        print(f"Response: {response}")
 
     print(f"Loaded model: {args.model_id}")
     print(f"Architecture: {config.architectures}")
