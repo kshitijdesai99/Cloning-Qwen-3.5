@@ -85,7 +85,7 @@ def main() -> None:
     model = AutoModel.from_pretrained(
         args.model_id,
         cache_dir=args.cache_dir,
-        torch_dtype=dtype,
+        dtype=dtype,
         trust_remote_code=True,
         local_files_only=args.local_files_only,
     )
