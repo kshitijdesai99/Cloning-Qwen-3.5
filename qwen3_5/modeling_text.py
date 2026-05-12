@@ -20,6 +20,10 @@ class RMSNormZeroCentered(nn.Module):
     """Qwen3Next-style RMSNorm: output = rsqrt(mean(x^2)+eps) * x * (1 + weight).
 
     weight is initialized to zeros (so identity at init).
+
+    During forward pass activations may explode or vanish, during backward pass
+    gradients may explode or vanish without it.
+    Alters magnitude while preserving direction.
     """
 
     def __init__(self, dim: int, eps: float = 1e-6):
@@ -36,7 +40,15 @@ class RMSNormZeroCentered(nn.Module):
 
 
 class RMSNormGated(nn.Module):
-    """Used inside GatedDeltaNet. weight initialized to ones. Applies x * rsqrt then multiplies by silu(gate)."""
+    """Used inside GatedDeltaNet. weight initialized to ones. Applies x * rsqrt then multiplies by silu(gate).
+    
+    controlling information flow inside recurrent style memory update.
+
+    Each token want to do CRUD over memory 
+    To determine the impact of each token over memory 
+    1. normalize memory activations
+    2. gate the information
+    """
 
     def __init__(self, hidden_size: int, eps: float = 1e-6):
         super().__init__()
@@ -60,6 +72,16 @@ class RMSNormGated(nn.Module):
 
 
 class SwiGLUMLP(nn.Module):
+    """
+    * Attention is communication
+    * MLP is computation
+    * So when we refer to bank
+    * Attention tells the work bank probably refers to river bank
+        MLP activate geography related features and supresses finance related features
+    * Expanding to intermediate size allows the model some temporary thinking space
+        where it can experiment different combination of features and later can be
+        compressed
+    """
     def __init__(self, hidden_size: int, intermediate_size: int):
         super().__init__()
         self.gate_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
@@ -67,15 +89,41 @@ class SwiGLUMLP(nn.Module):
         self.down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # Branch 1 - content branch
+        # This creates candidate features - up_proj(x)
+        # Branch 2 - gate branch
+        # This decides importance - silu(gate_proj(x))
+        # Multiplication = filtering
+        # gate * content
+        # silu
+        # negative - suppress
+        # small positive - partial pass
+        # large positive - amplify
+        # Summarize the findings and use it via down projection
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
 
 
 # -----------------------------------------------------------------------------
 # Rotary (M-RoPE, interleaved, partial)
+# So we have multiple heads
+# Each head we pick first few columns
+# Rotate each token up to a certain extent - 10, 20, 30
+# Each head has rotation frequency - like 1, 0.1, 0.01
+# It's true that rotation angle may repeat but think of it as time lower frequency
+# there is lower rotation angle for different heads
+# This makes sure uniqueness is maintained.
 # -----------------------------------------------------------------------------
 
 
 def rotate_half(x: torch.Tensor) -> torch.Tensor:
+    # Creates the perpendicular vector component required for
+    # rotary position embedding rotation.
+    #
+    # Converts:
+    # [x1, x2] -> [-x2, x1]
+    #
+    # allowing efficient implementation of 2D rotation using
+    # cosine and sine components.
     x1 = x[..., : x.shape[-1] // 2]
     x2 = x[..., x.shape[-1] // 2 :]
     return torch.cat((-x2, x1), dim=-1)
@@ -87,6 +135,16 @@ def apply_rotary_partial(
     """Apply rotary on the first `rotary_dim` features of q,k (shapes [..., h, s, d]).
 
     cos/sin shape: [bs, s, rotary_dim]. Broadcast on head dim by unsqueeze(1).
+
+    # Applies rotary positional encoding to only the first
+    # rotary_dim features of queries and keys.
+    #
+    # RoPE injects relative positional information by rotating
+    # vector features based on token position instead of adding
+    # explicit position embeddings.
+    #
+    # Partial rotary keeps some dimensions position-aware while
+    # preserving remaining dimensions as pure semantic features.
     """
     cos = cos.unsqueeze(1)
     sin = sin.unsqueeze(1)
@@ -102,6 +160,24 @@ class Qwen3_5MRoPE(nn.Module):
     """3D multimodal rotary embedding with interleaved section layout.
 
     For text-only inputs with identical T/H/W positions this reduces to standard RoPE.
+
+    # Multimodal Rotary Position Embedding (M-RoPE).
+    #
+    # Extends standard RoPE from 1D text positions to 3D
+    # positional structure:
+    #   - Time
+    #   - Height
+    #   - Width
+    #
+    # Different feature dimensions rotate at different frequencies,
+    # allowing the model to capture both short-range and long-range
+    # positional relationships.
+    #
+    # Interleaving T/H/W frequencies helps the model jointly learn
+    # spatial-temporal relationships for multimodal inputs such as
+    # images and videos.
+    #
+    # For text-only inputs, this reduces to standard RoPE.
     """
 
     inv_freq: torch.Tensor

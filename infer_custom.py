@@ -46,18 +46,24 @@ def greedy_generate(
 
 
 def main() -> None:
+    # 2 - Lets read the user query from file
     with open(QUERY_FILE) as f:
         query = f.read().strip()
 
+    # 3 - smart way to allocate accelerator for inference
     device = resolve_device()
 
+    # 4 - Lets load the tokenizer - This is the pretrained Qwen vocab
     tokenizer = AutoTokenizer.from_pretrained(
         MODEL_ID, cache_dir=CACHE_DIR, trust_remote_code=True
     )
 
+    # 5 - Lets load the model snapshot into cpu ram
     snapshot = Path(SNAPSHOT_DIR)
+
     config = Qwen3_5Config.from_json(snapshot / "config.json").text_config
 
+    # 7 - 
     model = Qwen3_5ForCausalLM(config)
     state_dict = load_text_state_dict(snapshot)
     model.load_state_dict(state_dict, strict=True)
@@ -78,4 +84,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # 1 - Starts here
     main()
